@@ -7,6 +7,8 @@ import ua.delivery.model.Client;
 import ua.delivery.model.Shipment;
 import ua.delivery.model.ShipmentStatus;
 import ua.delivery.model.Vehicle;
+import ua.delivery.repository.DuplicateIdentityException;
+import ua.delivery.repository.GenericRepository;
 import ua.delivery.util.VehicleCsvReader;
 
 import java.nio.file.Path;
@@ -14,30 +16,68 @@ import java.time.LocalDate;
 import java.util.List;
 
 public class Main {
-
     private static final Logger log = LoggerFactory.getLogger(Main.class);
 
     public static void main(String[] args) {
-        System.out.println("=== 1. \u0427\u0438\u0442\u0430\u043d\u043d\u044f CSV-\u0444\u0430\u0439\u043b\u0443 \u0437 \u043a\u043e\u0440\u0435\u043a\u0442\u043d\u0438\u043c\u0438 \u0439 \u043d\u0435\u043a\u043e\u0440\u0435\u043a\u0442\u043d\u0438\u043c\u0438 \u0440\u044f\u0434\u043a\u0430\u043c\u0438 ===");
-        List<Vehicle> loadedVehicles = VehicleCsvReader.readFromFile(Path.of("data/vehicles.csv"));
-        System.out.println("\u0423\u0441\u043f\u0456\u0448\u043d\u043e \u0437\u0430\u0432\u0430\u043d\u0442\u0430\u0436\u0435\u043d\u043e \u0430\u0432\u0442\u043e\u043c\u043e\u0431\u0456\u043b\u0456\u0432: " + loadedVehicles.size());
-        loadedVehicles.forEach(System.out::println);
-        System.out.println();
+        // 1. Three repositories for different domain types (records + mutable class)
+        GenericRepository<Vehicle> vehicleRepo =
+                new GenericRepository<>("Vehicles", Vehicle::vinCode);
+        GenericRepository<Client> clientRepo =
+                new GenericRepository<>("Clients", Client::taxId);
+        GenericRepository<Shipment> shipmentRepo =
+                new GenericRepository<>("Shipments", Shipment::getTrackingNumber);
 
-        System.out.println("=== 2. \u0421\u043f\u0440\u043e\u0431\u0430 \u043f\u0440\u043e\u0447\u0438\u0442\u0430\u0442\u0438 \u0432\u0456\u0434\u0441\u0443\u0442\u043d\u0456\u0439 \u0444\u0430\u0439\u043b ===");
-        List<Vehicle> missingResult = VehicleCsvReader.readFromFile(Path.of("data/non_existent.csv"));
-        System.out.println("\u041f\u0440\u043e\u0433\u0440\u0430\u043c\u0430 \u043f\u0440\u043e\u0434\u043e\u0432\u0436\u0438\u043b\u0430 \u0440\u043e\u0431\u043e\u0442\u0443, \u043f\u043e\u0432\u0435\u0440\u043d\u0443\u0442\u043e \u0437\u0430\u043f\u0438\u0441\u0456\u0432: " + missingResult.size() + "\n");
+        System.out.println("=== 1. Наповнення репозиторію транспорту з CSV-файлу ===");
+        List<Vehicle> csvVehicles = VehicleCsvReader.readFromFile(Path.of("data", "vehicles.csv"));
+        for (Vehicle vehicle : csvVehicles) {
+            try {
+                vehicleRepo.add(vehicle);
+            } catch (DuplicateIdentityException e) {
+                System.out.println("Перехоплено дублікат під час імпорту CSV: " + e.getMessage());
+            }
+        }
+        System.out.println("Унікальних авто у репозиторії: " + vehicleRepo.size());
 
-        System.out.println("=== 3. \u041d\u0435\u043a\u043e\u0440\u0435\u043a\u0442\u043d\u0435 \u0437\u043d\u0430\u0447\u0435\u043d\u043d\u044f \u0432 \u0441\u0435\u0442\u0442\u0435\u0440\u0456 \u0437\u043c\u0456\u043d\u044e\u0432\u0430\u043d\u043e\u0433\u043e \u043a\u043b\u0430\u0441\u0443 Shipment ===");
-        Client client = Client.of("12345678", "Nova Global Express", "+380501112233");
-        Shipment shipment = new Shipment("TRK-555", client, CargoType.FRAGILE, 1200.0,
-                LocalDate.now().minusDays(1), ShipmentStatus.REGISTERED);
+        System.out.println("\n=== 2. Робота з репозиторієм клієнтів (add vs addIfAbsent) ===");
+        Client c1 = Client.of("12345678", "ТОВ Нова Пошта Глобал", "+380501112233");
+        Client c2 = Client.of("87654321", "ТОВ Карпати Логістик", "+380672223344");
+        Client c1Duplicate = Client.of("12345678", "ТОВ Дублікат Клієнта", "+380993334455");
+
+        clientRepo.add(c1);
+        clientRepo.add(c2);
+
         try {
-            shipment.setStatus(null);
+            clientRepo.add(c1Duplicate);
+        } catch (DuplicateIdentityException e) {
+            System.out.println("Метод add() кинув виключення: " + e.getMessage());
+        }
+
+        boolean addedDuplicate = clientRepo.addIfAbsent(c1Duplicate);
+        System.out.println("Метод addIfAbsent() для дубліката повернув: " + addedDuplicate);
+
+        System.out.println("\n=== 3. Пошук та видалення у репозиторії відправлень (змінюваний клас) ===");
+        Shipment s1 = new Shipment("TRK-1001", c1, CargoType.STANDARD, 1200.0,
+                LocalDate.now().minusDays(1), ShipmentStatus.REGISTERED);
+        Shipment s2 = new Shipment("TRK-1002", c2, CargoType.FRAGILE, 450.0,
+                LocalDate.now().minusDays(1), ShipmentStatus.REGISTERED);
+
+        shipmentRepo.addAll(List.of(s1, s2));
+        // Mutating non-identity field after adding to repository
+        s1.setStatus(ShipmentStatus.IN_TRANSIT);
+
+        System.out.println("Пошук TRK-1001: " + shipmentRepo.findByIdentity("TRK-1001").orElse(null));
+        System.out.println("Пошук TRK-9999 (відсутній): " + shipmentRepo.findByIdentity("TRK-9999").isPresent());
+
+        System.out.println("Видалення TRK-1002: " + shipmentRepo.removeByIdentity("TRK-1002"));
+        System.out.println("Повторне видалення TRK-1002: " + shipmentRepo.removeByIdentity("TRK-1002"));
+        System.out.println("Залишилось відправлень: " + shipmentRepo.size());
+
+        System.out.println("\n=== 4. Демонстрація логування рівня ERROR при критичній помилці ===");
+        try {
+            shipmentRepo.addAll(null);
         } catch (IllegalArgumentException e) {
-            log.warn("Rejected invalid status update for shipment {}: {}", shipment.getTrackingNumber(), e.getMessage());
-            System.out.println("\u0412\u043f\u0456\u0439\u043c\u0430\u043d\u043e IllegalArgumentException \u0443 \u0441\u0435\u0442\u0442\u0435\u0440\u0456: " + e.getMessage());
-            System.out.println("\u041f\u043e\u0442\u043e\u0447\u043d\u0438\u0439 \u0441\u0442\u0430\u0442\u0443\u0441 \u0437\u0430\u043b\u0438\u0448\u0438\u0432\u0441\u044f: " + shipment.getStatus());
+            log.error("Critical error while batch-adding shipments: {}", e.getMessage(), e);
+            System.out.println("Оброблено критичну помилку: " + e.getMessage());
         }
     }
 }
