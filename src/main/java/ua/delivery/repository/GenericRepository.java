@@ -4,10 +4,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.stream.Stream;
 
 /**
  * Generic in-memory repository storing entities indexed by their unique string identity.
@@ -95,6 +98,33 @@ public class GenericRepository<T> {
 
     public List<T> findAll() {
         return List.copyOf(storage.values());
+    }
+
+    public List<T> findAllSorted(Comparator<T> comparator) {
+        Objects.requireNonNull(comparator, "Comparator must not be null");
+        List<T> sorted = storage.values().stream()
+                .sorted(comparator)
+                .toList();
+        log.info("Sorted {} items in repository '{}' using custom comparator", sorted.size(), name);
+        return sorted;
+    }
+
+    public List<T> findAllSortedByIdentity(SortOrder order) {
+        Objects.requireNonNull(order, "SortOrder must not be null");
+        Comparator<Map.Entry<String, T>> keyComparator = (order == SortOrder.ASC)
+                ? Map.Entry.comparingByKey()
+                : Map.Entry.<String, T>comparingByKey().reversed();
+
+        List<T> sorted = storage.entrySet().stream()
+                .sorted(keyComparator)
+                .map(Map.Entry::getValue)
+                .toList();
+        log.info("Sorted {} items in repository '{}' by identity ({})", sorted.size(), name, order);
+        return sorted;
+    }
+
+    public Stream<T> stream() {
+        return storage.values().stream();
     }
 
     public int size() {
