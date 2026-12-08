@@ -6,7 +6,7 @@ import ua.delivery.util.DeliveryUtils;
 import java.time.LocalDate;
 import java.util.Objects;
 
-public class Shipment extends BaseEntity {
+public class Shipment extends BaseEntity implements Comparable<Shipment> {
 
     private final String trackingNumber;
     private final Client sender;
@@ -28,6 +28,7 @@ public class Shipment extends BaseEntity {
         DeliveryUtils.validatePositive(cargoWeightKg, "cargoWeightKg");
         this.cargoWeightKg = cargoWeightKg;
 
+        DeliveryUtils.validateNotNull(creationDate, "creationDate");
         DeliveryUtils.validateNotFuture(creationDate, "creationDate");
         this.creationDate = creationDate;
 
@@ -61,6 +62,12 @@ public class Shipment extends BaseEntity {
 
     public ShipmentStatus getStatus() {
         return status;
+    }
+
+    @Override
+    public int compareTo(Shipment other) {
+        Objects.requireNonNull(other, "Cannot compare Shipment to null");
+        return this.trackingNumber.compareTo(other.trackingNumber);
     }
 
     @Override
